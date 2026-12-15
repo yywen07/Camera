@@ -75,4 +75,8 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraxVersion")
 
 
+    // ML Kit 人臉檢測
+    implementation("com.google.mlkit:face-detection:16.1.7")
+
+
 }
