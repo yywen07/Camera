@@ -7,7 +7,12 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.camera.core.CameraSelector
+import androidx.camera.view.LifecycleCameraController
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,15 +22,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
@@ -129,6 +140,8 @@ fun MainScreen(modifier: Modifier = Modifier) {
             // 情況 A：已授權
             cameraPermissionState.status.isGranted -> {
                 Text("✅ 權限已允許，可以使用相機！")
+
+                CameraPreview()
             }
 
             // 情況 B：使用者點過拒絕 (Rationale = true)
@@ -184,6 +197,87 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 }
             }
 
-        }
+                     }
+            }
+    }
+
+
+@Composable
+fun CameraPreview() {
+
+    var msg by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
+
+    // 取得當前 Composable 的生命週期擁有者
+    // (Activity / Fragment / NavBackStackEntry)
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // 建立相機控制器，並以context 與 lifecycleOwner 為 key
+    val cameraController = remember(context, lifecycleOwner) {
+        // 創建 CameraX 的相機控制器（Controller）
+        LifecycleCameraController(context).apply {
+            // 切換為前置鏡頭，後置鏡頭為 CameraSelector.DEFAULT_BACK_CAMERA
+            cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
+
+            // 處理即時影像分析：為相機控制器設定一個影像分析器
+            setImageAnalysisAnalyzer(
+                // 指定影像分析的執行緒（Executor）為 Android 主執行緒
+                // 若寫入較耗時的演算法，建議改用 Executors.newSingleThreadExecutor() 在背景處理
+                ContextCompat.getMainExecutor(context)
+            ) { imageProxy ->  //相機傳給你的影格資料包
+                msg = "解析度: ${imageProxy.width} x ${imageProxy.height}"
+                msg += "；旋轉角度： ${imageProxy.imageInfo.rotationDegrees}"
+
+                // CameraX 內部的圖片緩衝區（Buffer）空間有限（通常只有 1~2 幀）。
+                // 釋放這幀影像資源，才會再傳送新影格過來分析
+                imageProxy.close()
+            }
         }
     }
+
+
+
+    // 使用 DisposableEffect 管理相機綁定與銷毀，防止記憶體洩漏
+    DisposableEffect(lifecycleOwner, cameraController) {
+        // 綁定生命週期：背景時自動暫停並釋放相機，回到前台自動重啟預覽
+        cameraController.bindToLifecycle(lifecycleOwner)
+
+        onDispose {
+            // 移除目前在相機控制器上設定的影像分析器，並停止發送影像影格
+            cameraController.clearImageAnalysisAnalyzer()
+
+            // 當 CameraPreview 離開 Compose UI 樹時，主動解除綁定與釋放資源
+            cameraController.unbind()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 透過 AndroidView 嵌入原生 PreviewView 顯示畫面
+        AndroidView(
+            factory = { ctx ->
+                PreviewView(ctx).apply {
+                    // 將控制器的畫面綁定到 View 上
+                    controller = cameraController
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 顯示分析結果
+        if (msg.isNotEmpty()) {
+            Text(
+                text = msg,
+                color = Color.White,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .padding(16.dp)
+                    .background(Color(0x4a1D1B20))
+                    .padding(12.dp)
+            )
+        }
+
+    }
+
+}
+
